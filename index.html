@@ -1,0 +1,340 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flower Catcher - Irregular Verbs V3</title>
+
+<style>
+body{
+ margin:0;
+ overflow:hidden;
+ font-family:'Comic Sans MS','Chalkboard SE',sans-serif;
+ background:url('https://i.postimg.cc/cLXdVT3j/yvaprol.png');
+ background-size:cover;
+ background-position:center;
+ touch-action:none;
+}
+
+#gameCanvas{display:block}
+
+#ui-layer{
+ position:absolute;
+ top:20px;
+ left:20px;
+ font-size:22px;
+ font-weight:bold;
+ background:rgba(255,255,255,.9);
+ padding:12px 18px;
+ border-radius:14px;
+ z-index:10
+}
+
+.heart{
+ display:inline-block;
+ font-size:24px;
+ animation:beat 1s infinite;
+}
+
+@keyframes beat{
+ 0%{transform:scale(1)}
+ 50%{transform:scale(1.2)}
+ 100%{transform:scale(1)}
+}
+
+.modal{
+ display:none;
+ position:absolute;
+ top:50%;
+ left:50%;
+ transform:translate(-50%,-50%);
+ background:#fff;
+ padding:25px;
+ border-radius:18px;
+ box-shadow:0 10px 40px rgba(0,0,0,.4);
+ width:90%;
+ max-width:460px;
+ text-align:center;
+ z-index:20
+}
+
+.btn{
+ margin-top:12px;
+ padding:14px;
+ border:none;
+ border-radius:12px;
+ font-size:18px;
+ cursor:pointer;
+ background:linear-gradient(135deg,#667eea,#764ba2);
+ color:#fff;
+ width:100%
+}
+
+.feedback{margin-top:10px;font-weight:bold;min-height:24px}
+.correct{color:#2e7d32}
+.wrong{color:#c62828}
+</style>
+</head>
+
+<body>
+
+<div id="ui-layer">
+🌸 Score: <span id="scoreDisplay">0</span> / 20<br>
+💚 Lives: <span id="livesDisplay"></span>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="quizModal" class="modal">
+<h2 id="quizQuestion"></h2>
+<button class="btn" id="optionA"></button>
+<button class="btn" id="optionB"></button>
+<button class="btn" id="optionC"></button>
+<div id="quizFeedback" class="feedback"></div>
+</div>
+
+<div id="gameOverModal" class="modal">
+<h2>🌸 Game Over!</h2>
+<p>Final Score: <strong id="finalScore"></strong></p>
+<button class="btn" onclick="resetGame()">Play Again</button>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let score = 0;
+let lives = 5;
+let flowers = [];
+let particles = [];
+let gameActive = true;
+let quizActive = false;
+let frameCount = 0;
+
+const BASKET = { x: 0, y: 0, width: 260, height: 200 };
+const FLOWER_SIZE = 110;
+const BASE_FALL_SPEED = 1;
+
+const basketImg = new Image();
+basketImg.src = 'https://i.postimg.cc/25mtmfQy/7.png';
+
+const flowerImages = [
+ 'https://i.postimg.cc/7YS8y9FS/8.png',
+ 'https://i.postimg.cc/cHPjptTV/10.png',
+ 'https://i.postimg.cc/fL1FGS5G/9.png'
+].map(src => { const img = new Image(); img.src = src; return img; });
+
+// IRREGULAR VERBS
+const irregularVerbs = [
+ {base:"have", v3:"had"},
+ {base:"do", v3:"done"},
+ {base:"say", v3:"said"},
+ {base:"go", v3:"gone"},
+ {base:"get", v3:"got"},
+ {base:"make", v3:"made"},
+ {base:"know", v3:"known"},
+ {base:"think", v3:"thought"},
+ {base:"take", v3:"taken"},
+ {base:"see", v3:"seen"},
+ {base:"come", v3:"come"},
+ {base:"find", v3:"found"},
+ {base:"buy", v3:"bought"},
+ {base:"write", v3:"written"},
+ {base:"win", v3:"won"},
+ {base:"give", v3:"given"},
+ {base:"eat", v3:"eaten"},
+ {base:"drink", v3:"drunk"},
+ {base:"ride", v3:"ridden"},
+ {base:"break", v3:"broken"}
+];
+
+function generateQuizzes(){
+ let pool = [...irregularVerbs];
+ let quizzes = [];
+
+ pool.forEach(verb => {
+   let wrongAnswers = irregularVerbs
+     .filter(v => v.v3 !== verb.v3)
+     .sort(() => Math.random() - 0.5)
+     .slice(0,2)
+     .map(v => v.v3);
+
+   let options = [verb.v3, ...wrongAnswers]
+     .sort(() => Math.random() - 0.5);
+
+   quizzes.push({
+     q: `Choose the third form (V3) of: "${verb.base}"`,
+     options: options,
+     correct: verb.v3
+   });
+ });
+
+ return quizzes.sort(() => Math.random() - 0.5);
+}
+
+let quizzes = generateQuizzes();
+let questionPool = [];
+
+function getNextQuestion(){
+ if(questionPool.length === 0){
+  questionPool = [...quizzes];
+ }
+ return questionPool.pop();
+}
+
+function resize(){
+ canvas.width = window.innerWidth;
+ canvas.height = window.innerHeight;
+ BASKET.y = canvas.height - BASKET.height - 20;
+}
+window.addEventListener('resize', resize);
+resize();
+
+let mouseX = canvas.width / 2;
+canvas.addEventListener('mousemove', e => { if(!quizActive) mouseX = e.clientX; });
+
+function spawnFlower(){
+ flowers.push({
+  x: Math.random() * (canvas.width - FLOWER_SIZE),
+  y: -FLOWER_SIZE,
+  baseX: 0,
+  speed: BASE_FALL_SPEED + Math.random() * 0.8,
+  img: flowerImages[Math.floor(Math.random() * flowerImages.length)],
+  swayOffset: Math.random() * Math.PI * 2
+ });
+ flowers[flowers.length-1].baseX = flowers[flowers.length-1].x;
+}
+
+function update(){
+ BASKET.x += (mouseX - BASKET.width/2 - BASKET.x) * 0.15;
+ BASKET.x = Math.max(0, Math.min(canvas.width - BASKET.width, BASKET.x));
+
+ flowers.forEach(f => {
+  f.y += f.speed;
+  f.x = f.baseX + Math.sin((f.y * 0.02) + f.swayOffset) * 25;
+ });
+
+ for(let i = flowers.length - 1; i >= 0; i--){
+  const f = flowers[i];
+  if(
+   f.y + FLOWER_SIZE > BASKET.y &&
+   f.x < BASKET.x + BASKET.width &&
+   f.x + FLOWER_SIZE > BASKET.x
+  ){
+   flowers.splice(i,1);
+   if(!quizActive) triggerQuiz();
+  } else if(f.y > canvas.height){
+   flowers.splice(i,1);
+  }
+ }
+}
+
+function draw(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ flowers.forEach(f => {
+   if(f.img.complete){
+     ctx.drawImage(f.img, f.x, f.y, FLOWER_SIZE, FLOWER_SIZE);
+   }
+ });
+
+ if(basketImg.complete){
+   ctx.drawImage(basketImg, BASKET.x, BASKET.y, BASKET.width, BASKET.height);
+ }
+}
+
+function gameLoop(){
+ if(!gameActive) return;
+ frameCount++;
+ if(frameCount % 120 === 0 && !quizActive) spawnFlower();
+ if(!quizActive) update();
+ draw();
+ requestAnimationFrame(gameLoop);
+}
+
+function updateUI(){
+ document.getElementById('scoreDisplay').textContent = score;
+ const livesContainer = document.getElementById('livesDisplay');
+ livesContainer.innerHTML = '';
+ for(let i=0;i<lives;i++){
+  const heart = document.createElement('span');
+  heart.textContent = '❤️';
+  heart.className = 'heart';
+  livesContainer.appendChild(heart);
+ }
+}
+
+function triggerQuiz(){
+ quizActive = true;
+ const q = getNextQuestion();
+
+ const modal = document.getElementById('quizModal');
+ document.getElementById('quizQuestion').textContent = q.q;
+
+ const buttons = [
+   document.getElementById('optionA'),
+   document.getElementById('optionB'),
+   document.getElementById('optionC')
+ ];
+
+ document.getElementById('quizFeedback').textContent = "";
+
+ buttons.forEach((btn, index) => {
+   btn.disabled = false;
+   btn.textContent = q.options[index];
+   btn.onclick = () => handleAnswer(q.options[index], q.correct);
+ });
+
+ modal.style.display = 'block';
+}
+
+function handleAnswer(choice, correct){
+ const feedback = document.getElementById('quizFeedback');
+ document.querySelectorAll('.btn').forEach(btn => btn.disabled = true);
+
+ if(choice === correct){
+  score++;
+  feedback.textContent = "🎉 Correct!";
+  feedback.className = "feedback correct";
+ } else {
+  lives--;
+  feedback.textContent = "💔 Wrong!";
+  feedback.className = "feedback wrong";
+  if(lives <= 0) setTimeout(endGame, 800);
+ }
+
+ updateUI();
+
+ setTimeout(() => {
+  document.getElementById('quizModal').style.display = 'none';
+  quizActive = false;
+ }, 1200);
+}
+
+function endGame(){
+ gameActive = false;
+ document.getElementById('finalScore').textContent = score;
+ document.getElementById('gameOverModal').style.display = 'block';
+}
+
+function resetGame(){
+ score = 0;
+ lives = 5;
+ flowers = [];
+ frameCount = 0;
+ gameActive = true;
+ quizActive = false;
+ quizzes = generateQuizzes();
+ questionPool = [];
+ document.querySelectorAll('.modal').forEach(m => m.style.display = 'none');
+ updateUI();
+ gameLoop();
+}
+
+updateUI();
+gameLoop();
+</script>
+
+</body>
+</html>
